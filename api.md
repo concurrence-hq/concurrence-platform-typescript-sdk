@@ -53,7 +53,7 @@ Notes:
 - Webhooks: `verifyWebhookSignature`, `parseWebhookEvent`, `WebhookVerificationError`
 - Pagination and response helpers: `paginate`, `buildLastResponse`, `extractRequestId`
 - Conversation helpers: `sessionConnectAuthProtocols`
-- Conversation types: `ChannelKind`, `ConversationDetail`, `ConversationSource`, `ConversationTag`, `ConversationTagsPatch`, `ConversationTagsResponse`, `ConversationTurn`, `ConversationTurnAvailableAction`, `ConversationTurnStateTransition`, `CreateConversationRequest`, `SessionConnectUrlParams`, `SwitchChannelRequest`, `TurnArtifactEvent`, `TurnDoneEvent`, `TurnErrorEvent`, `TurnMessageEvent`, `TurnRequest`, `TurnResponse`, `TurnConversationSnapshot`, `TurnStateEvent`, `TurnStateTransitionEvent`, `TurnStreamEvent`, `TurnThinkingEvent`, `TurnTokenEvent`, `TurnToolCallCompletedEvent`, `TurnToolCallStartedEvent`
+- Conversation types: `ChannelKind`, `ConversationDetail`, `ConversationSource`, `ConversationTag`, `ConversationTagsPatch`, `ConversationTagsResponse`, `ConversationTurn`, `ConversationTurnAvailableAction`, `ConversationTurnStateTransition`, `CreateConversationRequest`, `SessionConnectUrlParams`, `SwitchChannelRequest`, `TranscriptRevisionConflict`, `TranscriptRevisionRequest`, `TranscriptRevisionResponse`, `TurnArtifactEvent`, `TurnDoneEvent`, `TurnErrorEvent`, `TurnMessageEvent`, `TurnRequest`, `TurnResponse`, `TurnConversationSnapshot`, `TurnStateEvent`, `TurnStateTransitionEvent`, `TurnStreamEvent`, `TurnThinkingEvent`, `TurnTokenEvent`, `TurnToolCallCompletedEvent`, `TurnToolCallStartedEvent`
 - Test-call helpers: `TestCallsResource`, `testCallAuthProtocols`
 - Test-call types: `TestCallAuthProtocols`, `TestCallCloseEvent`, `TestCallConnectOptions`, `TestCallControlMessage`, `TestCallAgentTranscriptEvent`, `TestCallConversationCompleteEvent`, `TestCallEmotionEvent`, `TestCallEvent`, `TestCallHandle`, `TestCallInterruptionEvent`, `TestCallLatencyEvent`, `TestCallProgressEvent`, `TestCallReadyEvent`, `TestCallSession`, `TestCallSessionStartedEvent`, `TestCallSocketOptions`, `TestCallStartOptions`, `TestCallToolCallCompletedEvent`, `TestCallToolCallStartedEvent`, `TestCallUrlParams`, `TestCallUserTranscriptEvent`
 - Voice provider constants: `STT_PROVIDERS`, `TTS_PROVIDERS`, `VOICE_LANGUAGES`, `VOICE_SESSION_PROVIDERS`, `VoiceFamiliesResource`
@@ -377,6 +377,7 @@ All workspace-scoped resources also expose `withOptions(options)`.
 - `decideApproval`
 - `listTurns`
 - `updateTags`
+- `reviseTranscript`
 - `acknowledgeTurnDelivery`
 
 ### `integrations`
