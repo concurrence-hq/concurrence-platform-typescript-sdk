@@ -64039,6 +64039,132 @@
         ],
         "title": "Item",
         "type": "object"
+      },
+      "TranscriptRevisionConflict": {
+        "description": "The body of a refused revision: ``detail.code`` says why.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/Detail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "TranscriptRevisionConflict",
+        "type": "object"
+      },
+      "TranscriptRevisionConflictCode": {
+        "enum": [
+          "conversation_not_active",
+          "channel_not_supported",
+          "turn_not_committed",
+          "original_mismatch",
+          "revision_conflict",
+          "stale_revision",
+          "revision_backlog"
+        ],
+        "type": "string"
+      },
+      "TranscriptRevisionRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "original_sha256": {
+            "description": "Lowercase hex sha256 of the turn's user text as first recorded (UTF-8), which is the text the turn list returns for it. It proves which turn is being corrected: a digest that is not this turn's is refused as ``original_mismatch``.",
+            "pattern": "^[0-9a-f]{64}$",
+            "title": "Original Sha256",
+            "type": "string"
+          },
+          "revision": {
+            "description": "The revision number, counting up from 1 for each turn. A turn takes only a number above its latest. Sending an accepted number again with the same text replays it; with other text it is refused as ``revision_conflict``, and a lower number as ``stale_revision``.",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "const": "playground",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set to ``playground`` when the developer console Playground sends the revision. Refused with 403 on a real conversation, one no Playground session or test credential started.",
+            "title": "Source"
+          },
+          "text": {
+            "description": "What the user said in this turn, corrected. It is recorded as the turn's transcript: it is never read as an instruction to the agent, and it is not a new message.",
+            "maxLength": 10000,
+            "minLength": 1,
+            "title": "Text",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "text",
+          "original_sha256"
+        ],
+        "title": "TranscriptRevisionRequest",
+        "type": "object"
+      },
+      "TranscriptRevisionResponse": {
+        "properties": {
+          "outcome": {
+            "description": "``accepted``: recorded as the turn's latest revision. ``unchanged``: it already was.",
+            "enum": [
+              "accepted",
+              "unchanged"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "state": {
+            "description": "``journaled``: the conversation's record holds the revision. ``pending``: accepted, and applied before the agent next reads the conversation.",
+            "enum": [
+              "journaled",
+              "pending"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "turn_id": {
+            "format": "uuid",
+            "title": "Turn Id",
+            "type": "string"
+          },
+          "turn_index": {
+            "title": "Turn Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outcome",
+          "state",
+          "turn_id",
+          "turn_index",
+          "revision"
+        ],
+        "title": "TranscriptRevisionResponse",
+        "type": "object"
+      },
+      "Detail": {
+        "properties": {
+          "code": {
+            "$ref": "#/components/schemas/TranscriptRevisionConflictCode"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "Detail",
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -100809,6 +100935,100 @@
         "summary": "Entity counts by source system",
         "tags": [
           "World"
+        ]
+      }
+    },
+    "/v1/{workspace_id}/conversations/{conversation_id}/turns/{turn_id}/transcript-revisions": {
+      "post": {
+        "description": "Record a corrected transcript for a user turn of an active web conversation, for a client whose own record of what the user said (a re-run of speech-to-text, a fixed typo) is better than what the turn was sent with. ``turn_id`` is the id ``POST /turns`` returned for the turn, and the turn must be finished. The correction is data about what the user said: it sends no message, starts no agent reply and runs no tool, and the agent reads the corrected words from its next turn on. The words first recorded are kept. Revisions of a turn are numbered, a repeat of an accepted one is answered ``unchanged``, and each refusal is a 409 whose ``detail.code`` names it (``revision_backlog`` is a 429: retry shortly). A 5xx may have recorded the revision: send it again.",
+        "operationId": "revise_turn_transcript_v1__workspace_id__conversations__conversation_id__turns__turn_id__transcript_revisions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workspace_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workspace Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "turn_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Turn Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscriptRevisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptRevisionResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptRevisionConflict"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptRevisionConflict"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "summary": "Correct the transcript of a committed user turn",
+        "tags": [
+          "conversations"
         ]
       }
     }

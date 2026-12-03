@@ -1263,6 +1263,35 @@ describe('ConversationsResource', () => {
       expect(key).toBe(idempotencyKey)
     })
 
+    it('queues a revision for the original caller turn without submitting a message', async () => {
+      const turnId = '00000000-0000-4000-8000-000000000022'
+      const request = { revision: 1, text: 'Corrected words', original_sha256: 'a'.repeat(64) }
+      const accepted = {
+        outcome: 'accepted',
+        state: 'pending',
+        turn_id: turnId,
+        turn_index: 1,
+        revision: 1,
+      }
+      let body: unknown
+      const client = new AmigoClient({
+        apiKey: TEST_API_KEY,
+        workspaceId: TEST_WORKSPACE_ID,
+        fetch: mockFetch({
+          [`POST ${BASE}/conversations/${conversationId}/turns/${turnId}/transcript-revisions`]:
+            async (req) => {
+              body = await req.json()
+              return Response.json(accepted)
+            },
+        }),
+      })
+
+      await expect(
+        client.conversations.reviseTranscript(conversationId, turnId, request),
+      ).resolves.toEqual(accepted)
+      expect(body).toEqual(request)
+    })
+
     it('acknowledgeTurnDelivery posts the receipt and request id', async () => {
       let body: unknown
       const client = new AmigoClient({

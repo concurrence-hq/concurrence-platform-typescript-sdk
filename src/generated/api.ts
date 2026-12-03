@@ -1931,6 +1931,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/{workspace_id}/conversations/{conversation_id}/turns/{turn_id}/transcript-revisions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Correct the transcript of a committed user turn
+         * @description Record a corrected transcript for a user turn of an active web conversation, for a client whose own record of what the user said (a re-run of speech-to-text, a fixed typo) is better than what the turn was sent with. ``turn_id`` is the id ``POST /turns`` returned for the turn, and the turn must be finished. The correction is data about what the user said: it sends no message, starts no agent reply and runs no tool, and the agent reads the corrected words from its next turn on. The words first recorded are kept. Revisions of a turn are numbered, a repeat of an accepted one is answered ``unchanged``, and each refusal is a 409 whose ``detail.code`` names it (``revision_backlog`` is a 429: retry shortly). A 5xx may have recorded the revision: send it again.
+         */
+        post: operations["revise_turn_transcript_v1__workspace_id__conversations__conversation_id__turns__turn_id__transcript_revisions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/{workspace_id}/cost": {
         parameters: {
             query?: never;
@@ -14799,6 +14819,10 @@ export interface components {
              * @constant
              */
             status: "destroyed";
+        };
+        /** Detail */
+        Detail: {
+            code: components["schemas"]["TranscriptRevisionConflictCode"];
         };
         DialE164: string;
         /** Dialability */
@@ -31434,6 +31458,62 @@ export interface components {
             /** Tool Succeeded */
             tool_succeeded?: boolean | null;
         };
+        /**
+         * TranscriptRevisionConflict
+         * @description The body of a refused revision: ``detail.code`` says why.
+         */
+        TranscriptRevisionConflict: {
+            detail: components["schemas"]["Detail"];
+        };
+        /** @enum {string} */
+        TranscriptRevisionConflictCode: "conversation_not_active" | "channel_not_supported" | "turn_not_committed" | "original_mismatch" | "revision_conflict" | "stale_revision" | "revision_backlog";
+        /** TranscriptRevisionRequest */
+        TranscriptRevisionRequest: {
+            /**
+             * Original Sha256
+             * @description Lowercase hex sha256 of the turn's user text as first recorded (UTF-8), which is the text the turn list returns for it. It proves which turn is being corrected: a digest that is not this turn's is refused as ``original_mismatch``.
+             */
+            original_sha256: string;
+            /**
+             * Revision
+             * @description The revision number, counting up from 1 for each turn. A turn takes only a number above its latest. Sending an accepted number again with the same text replays it; with other text it is refused as ``revision_conflict``, and a lower number as ``stale_revision``.
+             */
+            revision: number;
+            /**
+             * Source
+             * @description Set to ``playground`` when the developer console Playground sends the revision. Refused with 403 on a real conversation, one no Playground session or test credential started.
+             */
+            source?: "playground" | null;
+            /**
+             * Text
+             * @description What the user said in this turn, corrected. It is recorded as the turn's transcript: it is never read as an instruction to the agent, and it is not a new message.
+             */
+            text: string;
+        };
+        /** TranscriptRevisionResponse */
+        TranscriptRevisionResponse: {
+            /**
+             * Outcome
+             * @description ``accepted``: recorded as the turn's latest revision. ``unchanged``: it already was.
+             * @enum {string}
+             */
+            outcome: "accepted" | "unchanged";
+            /** Revision */
+            revision: number;
+            /**
+             * State
+             * @description ``journaled``: the conversation's record holds the revision. ``pending``: accepted, and applied before the agent next reads the conversation.
+             * @enum {string}
+             */
+            state: "journaled" | "pending";
+            /**
+             * Turn Id
+             * Format: uuid
+             */
+            turn_id: string;
+            /** Turn Index */
+            turn_index: number;
+        };
         /** TranscriptSegment */
         TranscriptSegment: {
             /** Confidence */
@@ -40812,6 +40892,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    revise_turn_transcript_v1__workspace_id__conversations__conversation_id__turns__turn_id__transcript_revisions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                workspace_id: string;
+                conversation_id: string;
+                turn_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TranscriptRevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptRevisionResponse"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptRevisionConflict"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscriptRevisionConflict"];
                 };
             };
         };

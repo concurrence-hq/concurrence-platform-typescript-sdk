@@ -22,6 +22,9 @@ export type TurnRequest = components['schemas']['TurnRequest']
  * session or test credential started, gets 403.
  */
 export type ConversationSource = NonNullable<TurnRequest['source']>
+export type TranscriptRevisionRequest = components['schemas']['TranscriptRevisionRequest']
+export type TranscriptRevisionResponse = components['schemas']['TranscriptRevisionResponse']
+export type TranscriptRevisionConflict = components['schemas']['TranscriptRevisionConflict']
 export type TurnDeliveryAckRequest = components['schemas']['TurnDeliveryAckRequest']
 export type TurnResponse = components['schemas']['TurnResponse']
 export type TurnConversationSnapshot = components['schemas']['TurnConversationSnapshot']
@@ -384,6 +387,34 @@ export class ConversationsResource extends WorkspaceScopedResource {
         },
         body,
       }),
+    )
+  }
+
+  /**
+   * Queue a correction to a committed caller turn for the next text actor boundary.
+   * Retrying the same revision and text is safe. Acceptance can precede journal application.
+   */
+  async reviseTranscript(
+    conversationId: string,
+    turnId: string,
+    request: TranscriptRevisionRequest,
+    options?: { signal?: AbortSignal },
+  ): Promise<TranscriptRevisionResponse> {
+    return extractData(
+      await this.client.POST(
+        '/v1/{workspace_id}/conversations/{conversation_id}/turns/{turn_id}/transcript-revisions',
+        {
+          params: {
+            path: {
+              workspace_id: this.workspaceId,
+              conversation_id: conversationId,
+              turn_id: turnId,
+            },
+          },
+          body: request,
+          signal: options?.signal,
+        },
+      ),
     )
   }
 
