@@ -17,15 +17,22 @@ concurrency:
   group: publish-${{ github.event.release.tag_name || github.ref_name || github.run_id }}
   cancel-in-progress: false
 
+# Credential isolation: `build` installs, builds, tests and packs with no publish
+# credential (no id-token), so dependency code never runs next to one. `publish` holds
+# id-token: write for npm trusted publishing (OIDC) and runs no dependency code: it only
+# verifies and publishes the packed tarball. There is no long-lived npm token.
 jobs:
-  publish:
-    name: Publish package to npm
+  build:
+    name: Build and verify package
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
-      id-token: write # npm trusted publishing (OIDC) + provenance; the only publish credential
-      issues: write # open a tracked issue if the npm publish fails (see "Open issue on publish failure")
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      tarball: ${{ steps.pack.outputs.tarball }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
 
     steps:
       - name: Resolve release tag
@@ -67,29 +74,21 @@ jobs:
         with:
           ref: ${{ steps.release.outputs.tag }}
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup Node
         uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
         with:
           node-version: '24'
           cache: 'npm'
-          registry-url: 'https://registry.npmjs.org'
 
       - name: Install npm 11
         run: npm install --global npm@11.13.0
 
       - name: Install dependencies
-        # This job holds id-token: write, so no dependency lifecycle script may run here.
+        # Defense in depth: no dependency lifecycle scripts, even in the uncredentialed job.
         # The build runs explicitly in "Verify package" below.
         run: npm ci --ignore-scripts
-
-      - name: Validate publish credentials
-        run: |
-          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
-            echo "::error::GitHub OIDC token request variables are unavailable. Publishing requires npm trusted publishing for .github/workflows/publish.yml (job permission id-token: write)."
-            exit 1
-          fi
-          echo "Publish will use npm trusted publishing via GitHub OIDC."
 
       - name: Validate release package
         env:
@@ -139,31 +138,105 @@ jobs:
       - name: Verify package
         run: npm run prepublishOnly
 
-      - name: Publish to npm
+      - name: Pack package
+        id: pack
         # Verify package already ran the full prepublishOnly gate on this checkout.
-        # Do not run that lifecycle again; direct npm publish still keeps its gate.
+        # Do not run lifecycle scripts again while packing.
+        run: |
+          PACK_DIR="$RUNNER_TEMP/package"
+          mkdir -p "$PACK_DIR"
+          TARBALL=$(npm pack --ignore-scripts --pack-destination "$PACK_DIR" | tail -n 1)
+          SHA256=$(cd "$PACK_DIR" && sha256sum "$TARBALL" | cut -d' ' -f1)
+          echo "tarball=$TARBALL" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "Packed ${TARBALL} (sha256 ${SHA256})"
+
+      - name: Upload package tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-package
+          path: ${{ runner.temp }}/package/${{ steps.pack.outputs.tarball }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish package to npm
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) + provenance; the only publish credential
+
+    steps:
+      - name: Setup Node
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6
+        with:
+          node-version: '24'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Install npm 11
+        run: npm install --global npm@11.13.0
+
+      - name: Validate publish credentials
+        run: |
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
+            echo "::error::GitHub OIDC token request variables are unavailable. Publishing requires npm trusted publishing for .github/workflows/publish.yml (job permission id-token: write)."
+            exit 1
+          fi
+          echo "Publish will use npm trusted publishing via GitHub OIDC."
+
+      - name: Download package tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-package
+          path: package
+
+      - name: Verify package tarball
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          echo "${SHA256}  package/${TARBALL}" | sha256sum -c -
+
+      - name: Publish to npm
+        # Publishes the tarball verified by the build job. No dependency code runs here.
         # Authentication is npm trusted publishing (OIDC) only; no long-lived token.
-        run: npm publish --ignore-scripts --access public --provenance
+        env:
+          TARBALL: ${{ needs.build.outputs.tarball }}
+        run: npm publish "package/${TARBALL}" --ignore-scripts --access public --provenance
 
       - name: Publish Summary
         run: |
           echo "## Publish Summary" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Package: @amigo-ai/platform-sdk@${{ steps.release.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Tag: ${{ steps.release.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Package: @amigo-ai/platform-sdk@${{ needs.build.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Tag: ${{ needs.build.outputs.tag }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Tarball sha256: ${{ needs.build.outputs.sha256 }}" >> "$GITHUB_STEP_SUMMARY"
           echo "- Provenance: requested" >> "$GITHUB_STEP_SUMMARY"
 
+  report-failure:
+    name: Open issue on publish failure
+    needs: [build, publish]
+    if: ${{ failure() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write # open a tracked issue if the npm publish fails
+
+    steps:
       - name: Open issue on publish failure
         # The spec-sync -> release -> publish chain is fully automated, so a failed
         # `npm publish` is otherwise silent: consumers simply never receive the new
         # version. Surface it as a tracked issue. (release.yml already opens a recovery
         # issue for the release/visibility side; this covers a publish.yml failure.)
-        if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag || github.ref_name }}
+          VERSION: ${{ needs.build.outputs.version || 'unknown' }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          TAG="${{ steps.release.outputs.tag || github.ref_name }}"
           gh issue create --repo "$GITHUB_REPOSITORY" \
             --title "npm publish FAILED: @amigo-ai/platform-sdk ${TAG}" \
-            --body "publish.yml failed — \`@amigo-ai/platform-sdk@${{ steps.release.outputs.version || 'unknown' }}\` did NOT publish to npm. The spec→release→publish chain is automated, so consumers will not receive this version until it is resolved (re-run this workflow, or investigate the publish step). Run: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --body "publish.yml failed — \`@amigo-ai/platform-sdk@${VERSION}\` did NOT publish to npm. The spec→release→publish chain is automated, so consumers will not receive this version until it is resolved (re-run this workflow, or investigate the build/publish jobs). Run: ${RUN_URL}" \
           || echo "::error::npm publish failed for ${TAG} AND could not open a tracking issue — see this run."

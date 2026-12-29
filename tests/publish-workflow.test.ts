@@ -67,7 +67,7 @@ describe('publish workflow credential hardening', () => {
 
   it('grants id-token: write only at the publish job level', () => {
     const [workflowLevel, jobs] = workflow.split('\njobs:\n')
-    expect(workflowLevel).not.toContain('id-token')
+    expect(workflowLevel).not.toMatch(/^\s*id-token:/m)
     expect(jobs).toMatch(/\n {4}permissions:\n(?: {6}.*\n)*? {6}id-token: write/)
   })
 
@@ -76,6 +76,17 @@ describe('publish workflow credential hardening', () => {
     for (const install of installs.filter((line) => !line.includes('--global npm@'))) {
       expect(install).toContain('--ignore-scripts')
     }
-    expect(workflow).toMatch(/npm publish --ignore-scripts/)
+    expect(workflow).toMatch(/npm publish [^\n]*--ignore-scripts/)
+  })
+
+  it('keeps build and dependency code out of the job that holds id-token: write', () => {
+    const jobs = workflow.split('\njobs:\n')[1] ?? ''
+    const sections = jobs.split(/\n(?= {2}[a-z][\w-]*:\n)/)
+    const credentialed = sections.filter((section) => section.includes('id-token: write'))
+    expect(credentialed).toHaveLength(1)
+    const [publishJob] = credentialed
+    expect(publishJob).toMatch(/^ {2}publish:\n/)
+    expect(publishJob).not.toMatch(/npm ci|npm run|actions\/checkout|cache:/)
+    expect(publishJob).toContain('sha256sum -c -')
   })
 })
