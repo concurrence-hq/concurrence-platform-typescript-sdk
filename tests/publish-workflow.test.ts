@@ -42,18 +42,51 @@ describe('publish workflow recovery', () => {
     expect(run('Resolve release tag', values).status).not.toBe(0)
   })
 
-  it('does not let an obsolete token block the OIDC authentication path', () => {
+  it('accepts the OIDC authentication path', () => {
     const result = run('Validate publish credentials', {
-      NODE_AUTH_TOKEN: 'synthetic-obsolete-token',
       ACTIONS_ID_TOKEN_REQUEST_URL: 'https://example.invalid/oidc',
       ACTIONS_ID_TOKEN_REQUEST_TOKEN: 'synthetic-job-token',
       PATH: '/usr/bin:/bin',
     })
     expect(result.status).toBe(0)
-    expect(result.stdout).toContain('prefer the configured GitHub OIDC publisher')
+    expect(result.stdout).toContain('npm trusted publishing via GitHub OIDC')
   })
 
-  it('fails without a token or OIDC credentials', () => {
+  it('fails without OIDC credentials, even when a token is present', () => {
     expect(run('Validate publish credentials', {}).status).not.toBe(0)
+    expect(
+      run('Validate publish credentials', { NODE_AUTH_TOKEN: 'synthetic-token' }).status,
+    ).not.toBe(0)
+  })
+})
+
+describe('publish workflow credential hardening', () => {
+  it('has no long-lived npm token path', () => {
+    expect(workflow).not.toMatch(/NPM_TOKEN|NODE_AUTH_TOKEN|_authToken/)
+  })
+
+  it('grants id-token: write only at the publish job level', () => {
+    const [workflowLevel, jobs] = workflow.split('\njobs:\n')
+    expect(workflowLevel).not.toMatch(/^\s*id-token:/m)
+    expect(jobs).toMatch(/\n {4}permissions:\n(?: {6}.*\n)*? {6}id-token: write/)
+  })
+
+  it('never runs dependency install scripts in the credentialed job', () => {
+    const installs = workflow.match(/npm (?:ci|install)\b[^\n]*/g) ?? []
+    for (const install of installs.filter((line) => !line.includes('--global npm@'))) {
+      expect(install).toContain('--ignore-scripts')
+    }
+    expect(workflow).toMatch(/npm publish [^\n]*--ignore-scripts/)
+  })
+
+  it('keeps build and dependency code out of the job that holds id-token: write', () => {
+    const jobs = workflow.split('\njobs:\n')[1] ?? ''
+    const sections = jobs.split(/\n(?= {2}[a-z][\w-]*:\n)/)
+    const credentialed = sections.filter((section) => section.includes('id-token: write'))
+    expect(credentialed).toHaveLength(1)
+    const [publishJob] = credentialed
+    expect(publishJob).toMatch(/^ {2}publish:\n/)
+    expect(publishJob).not.toMatch(/npm ci|npm run|actions\/checkout|cache:/)
+    expect(publishJob).toContain('sha256sum -c -')
   })
 })
