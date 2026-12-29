@@ -12,8 +12,6 @@ on:
 
 permissions:
   contents: read
-  id-token: write
-  issues: write # open a tracked issue if the npm publish fails (see "Open issue on publish failure")
 
 concurrency:
   group: publish-${{ github.event.release.tag_name || github.ref_name || github.run_id }}
@@ -24,6 +22,10 @@ jobs:
     name: Publish package to npm
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) + provenance; the only publish credential
+      issues: write # open a tracked issue if the npm publish fails (see "Open issue on publish failure")
 
     steps:
       - name: Resolve release tag
@@ -77,35 +79,17 @@ jobs:
         run: npm install --global npm@11.13.0
 
       - name: Install dependencies
-        run: npm ci
+        # This job holds id-token: write, so no dependency lifecycle script may run here.
+        # The build runs explicitly in "Verify package" below.
+        run: npm ci --ignore-scripts
 
       - name: Validate publish credentials
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          echo "::add-mask::$NODE_AUTH_TOKEN"
-          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
-            echo "npm will prefer the configured GitHub OIDC publisher before token fallback."
-            exit 0
-          fi
-          NODE_AUTH_TOKEN_TRIMMED="${NODE_AUTH_TOKEN//[[:space:]]/}"
-          if [ -n "$NODE_AUTH_TOKEN_TRIMMED" ]; then
-            echo "::add-mask::$NODE_AUTH_TOKEN_TRIMMED"
-            NPM_USERCONFIG="$RUNNER_TEMP/npmrc-validate"
-            trap 'rm -f "$NPM_USERCONFIG"' EXIT
-            echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN_TRIMMED}" > "$NPM_USERCONFIG"
-            chmod 600 "$NPM_USERCONFIG"
-            npm whoami --userconfig "$NPM_USERCONFIG" --registry https://registry.npmjs.org >/dev/null
-            echo "Using validated NPM_TOKEN fallback credentials."
-            exit 0
-          fi
-
           if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] || [ -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
-            echo "::error::No NPM_TOKEN is configured and GitHub OIDC token request variables are unavailable. Configure npm trusted publishing for .github/workflows/publish.yml or provide NPM_TOKEN."
+            echo "::error::GitHub OIDC token request variables are unavailable. Publishing requires npm trusted publishing for .github/workflows/publish.yml (job permission id-token: write)."
             exit 1
           fi
-
-          echo "No NPM_TOKEN configured; publish will use npm trusted publishing via GitHub OIDC."
+          echo "Publish will use npm trusted publishing via GitHub OIDC."
 
       - name: Validate release package
         env:
@@ -158,23 +142,8 @@ jobs:
       - name: Publish to npm
         # Verify package already ran the full prepublishOnly gate on this checkout.
         # Do not run that lifecycle again; direct npm publish still keeps its gate.
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: |
-          echo "::add-mask::$NODE_AUTH_TOKEN"
-          NODE_AUTH_TOKEN_TRIMMED="${NODE_AUTH_TOKEN//[[:space:]]/}"
-          if [ -n "$NODE_AUTH_TOKEN_TRIMMED" ]; then
-            echo "::add-mask::$NODE_AUTH_TOKEN_TRIMMED"
-            echo "npm will prefer configured OIDC authentication; NPM_TOKEN is a fallback."
-            NPM_USERCONFIG="$RUNNER_TEMP/npmrc"
-            trap 'rm -f "$NPM_USERCONFIG"' EXIT
-            echo "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN_TRIMMED}" > "$NPM_USERCONFIG"
-            chmod 600 "$NPM_USERCONFIG"
-            npm publish --ignore-scripts --userconfig "$NPM_USERCONFIG" --access public --provenance
-          else
-            echo "Using npm trusted publishing via OIDC."
-            npm publish --ignore-scripts --access public --provenance
-          fi
+        # Authentication is npm trusted publishing (OIDC) only; no long-lived token.
+        run: npm publish --ignore-scripts --access public --provenance
 
       - name: Publish Summary
         run: |
